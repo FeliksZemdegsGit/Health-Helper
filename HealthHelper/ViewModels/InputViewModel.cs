@@ -147,6 +147,7 @@ public partial class InputViewModel : ViewModelBase
                 hydrationGoalMet,
                 activityGoalMet);
 
+            // 保存打卡记录
             await _healthInsightsService.SaveCheckInRecordAsync(checkInRecord);
 
             // 更新打卡状态显示

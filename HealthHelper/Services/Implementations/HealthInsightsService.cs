@@ -78,6 +78,35 @@ public sealed class HealthInsightsService : IHealthInsightsService, IDisposable
         }
     }
 
+    public async Task<int> GetCheckInRecordCountAsync(CancellationToken cancellationToken = default)
+    {
+        await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            await using var connection = new SqliteConnection(_connectionString);
+            await connection.OpenAsync(cancellationToken).ConfigureAwait(false);
+
+            // 检查表是否存在
+            await using var tableCheckCommand = connection.CreateCommand();
+            tableCheckCommand.CommandText = "SELECT name FROM sqlite_master WHERE type='table' AND name='check_in_records';";
+            var tableExists = await tableCheckCommand.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false) != null;
+
+            if (!tableExists)
+            {
+                return 0;
+            }
+
+            var command = connection.CreateCommand();
+            command.CommandText = "SELECT COUNT(1) FROM check_in_records;";
+            var result = await command.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false);
+            return Convert.ToInt32(result ?? 0, CultureInfo.InvariantCulture);
+        }
+        finally
+        {
+            _gate.Release();
+        }
+    }
+
     public async Task<AdviceBundle> GenerateCombinedAdviceAsync(
         DailySnapshot snapshot,
         CancellationToken cancellationToken = default)
@@ -99,8 +128,7 @@ public sealed class HealthInsightsService : IHealthInsightsService, IDisposable
             var loadStart = DateTime.Now;
             var recent = await LoadRecentSnapshotsAsync(cancellationToken).ConfigureAwait(false);
             Console.WriteLine($"加载历史数据完成，耗时: {(DateTime.Now - loadStart).TotalSeconds:F1} 秒，记录数: {recent.Count}");
-            
-            
+
             Console.WriteLine("生成AI建议...");
             var aiStart = DateTime.Now;
             var narrative = await _recommendationClient.CreateNarrativeAsync(snapshot, recent, cancellationToken)

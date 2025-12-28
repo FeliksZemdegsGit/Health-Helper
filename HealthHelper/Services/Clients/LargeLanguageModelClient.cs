@@ -102,19 +102,8 @@ public sealed class LargeLanguageModelClient : IRecommendationClient, IDisposabl
         IReadOnlyList<DailySnapshot> historicalSnapshots,
         CancellationToken cancellationToken = default)
     {
-        // 调用不包含打卡统计的重载，使用默认的CheckInStats
-        var defaultStats = new CheckInStats(0, 0);
-        return await CreateNarrativeAsync(today, historicalSnapshots, defaultStats, cancellationToken);
-    }
-
-    public async Task<string> CreateNarrativeAsync(
-        DailySnapshot today,
-        IReadOnlyList<DailySnapshot> historicalSnapshots,
-        CheckInStats checkInStats,
-        CancellationToken cancellationToken = default)
-    {
         // 首先尝试调用AI API
-        var aiResponse = await TryCallAIAsync(today, historicalSnapshots, checkInStats, cancellationToken);
+        var aiResponse = await TryCallAIAsync(today, historicalSnapshots, cancellationToken);
         if (!string.IsNullOrWhiteSpace(aiResponse))
         {
             return aiResponse;
@@ -122,10 +111,10 @@ public sealed class LargeLanguageModelClient : IRecommendationClient, IDisposabl
 
         // 如果AI调用失败，使用本地回退方案
         Console.WriteLine("AI服务调用失败，使用本地回退方案生成建议");
-        return GenerateFallbackAdvice(today, historicalSnapshots, checkInStats);
+        return GenerateFallbackAdvice(today, historicalSnapshots);
     }
 
-    private async Task<string> TryCallAIAsync(DailySnapshot today, IReadOnlyList<DailySnapshot> historicalSnapshots, CheckInStats checkInStats, CancellationToken cancellationToken)
+    private async Task<string> TryCallAIAsync(DailySnapshot today, IReadOnlyList<DailySnapshot> historicalSnapshots, CancellationToken cancellationToken)
     {
         try
         {
@@ -153,7 +142,7 @@ public sealed class LargeLanguageModelClient : IRecommendationClient, IDisposabl
             if (!string.IsNullOrWhiteSpace(deepseekApiKey) && !string.IsNullOrWhiteSpace(deepseekBaseUrl))
             {
                 Console.WriteLine("开始调用DeepSeek API...");
-                return await CallDeepSeekAsync(today, historicalSnapshots, checkInStats, deepseekApiKey, deepseekBaseUrl, cancellationToken);
+                return await CallDeepSeekAsync(today, historicalSnapshots, deepseekApiKey, deepseekBaseUrl, cancellationToken);
             }
 
             Console.WriteLine("API配置不完整，无法调用AI");
@@ -166,7 +155,7 @@ public sealed class LargeLanguageModelClient : IRecommendationClient, IDisposabl
         }
     }
 
-    private async Task<string> CallDeepSeekAsync(DailySnapshot today, IReadOnlyList<DailySnapshot> historicalSnapshots, CheckInStats checkInStats, string apiKey, string baseUrl, CancellationToken cancellationToken)
+    private async Task<string> CallDeepSeekAsync(DailySnapshot today, IReadOnlyList<DailySnapshot> historicalSnapshots, string apiKey, string baseUrl, CancellationToken cancellationToken)
     {
         Console.WriteLine("正在调用AI服务生成健康建议...");
         var startTime = DateTime.Now;
@@ -177,7 +166,7 @@ public sealed class LargeLanguageModelClient : IRecommendationClient, IDisposabl
         _httpClient.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", apiKey);
         _httpClient.DefaultRequestHeaders.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
 
-        var prompt = BuildHealthPrompt(today, historicalSnapshots, checkInStats);
+        var prompt = BuildHealthPrompt(today, historicalSnapshots);
         Console.WriteLine($"提示长度: {prompt.Length} 字符");
 
         var requestBody = new
@@ -217,7 +206,7 @@ public sealed class LargeLanguageModelClient : IRecommendationClient, IDisposabl
     }
 
 
-    private string BuildHealthPrompt(DailySnapshot today, IReadOnlyList<DailySnapshot> historicalSnapshots, CheckInStats checkInStats)
+    private string BuildHealthPrompt(DailySnapshot today, IReadOnlyList<DailySnapshot> historicalSnapshots)
     {
         var builder = new StringBuilder();
         builder.AppendLine("请根据用户最近7天的健康数据和打卡记录，分析用户的健康状况并提供个性化建议。");
@@ -233,17 +222,14 @@ public sealed class LargeLanguageModelClient : IRecommendationClient, IDisposabl
         }
 
         builder.AppendLine();
-        builder.AppendLine($"打卡统计：共打卡 {checkInStats.TotalCheckInDays} 天，当前连续打卡 {checkInStats.CurrentStreakDays} 天");
-        builder.AppendLine();
         builder.AppendLine("请从以下几个方面进行分析：");
-        builder.AppendLine("1. 整体健康状况评估（请结合打卡坚持度进行评价）");
+        builder.AppendLine("1. 整体健康状况评估");
         builder.AppendLine("2. 睡眠质量分析和建议");
         builder.AppendLine("3. 饮水习惯分析和建议");
         builder.AppendLine("4. 运动和久坐情况分析和建议");
-        builder.AppendLine("5. 健康坚持度分析（基于打卡数据给出保持好习惯的建议）");
-        builder.AppendLine("6. 综合健康建议和生活方式指导");
+        builder.AppendLine("5. 综合健康建议和生活方式指导");
         builder.AppendLine();
-        builder.AppendLine("请特别关注用户的打卡坚持度，如果连续打卡天数较少，请鼓励用户建立良好习惯；如果坚持度很高，请给予积极的肯定和保持的建议。");
+        builder.AppendLine("请基于用户的数据变化趋势，给出持续改进的建议。");
         builder.AppendLine("请用通俗易懂的语言，提供具体可操作的建议。");
 
         return builder.ToString();
@@ -422,7 +408,7 @@ public sealed class LargeLanguageModelClient : IRecommendationClient, IDisposabl
         return string.Join(" | ", parts);
     }
 
-    private string GenerateFallbackAdvice(DailySnapshot today, IReadOnlyList<DailySnapshot> historicalSnapshots, CheckInStats checkInStats)
+    private string GenerateFallbackAdvice(DailySnapshot today, IReadOnlyList<DailySnapshot> historicalSnapshots)
     {
         var builder = new StringBuilder();
         builder.AppendLine("📊 **健康状况分析报告**");
@@ -450,22 +436,6 @@ public sealed class LargeLanguageModelClient : IRecommendationClient, IDisposabl
             var workout = today.Activity.WorkoutMinutes;
             var sedentary = today.Activity.SedentaryMinutes;
             builder.AppendLine($"运动：{workout}分钟，久坐：{sedentary}分钟");
-        }
-
-        builder.AppendLine();
-
-        // 打卡统计
-        builder.AppendLine("### 🎯 健康坚持度");
-        builder.AppendLine($"总打卡天数：{checkInStats.TotalCheckInDays}天");
-        builder.AppendLine($"连续打卡：{checkInStats.CurrentStreakDays}天");
-
-        if (checkInStats.TotalCheckInDays > 0)
-        {
-            builder.AppendLine("🎉 太棒了！您已经在健康管理之路上坚持不懈。请继续保持良好的生活习惯！");
-        }
-        else
-        {
-            builder.AppendLine("💡 建议您开始每日健康打卡，建立良好的生活规律。健康生活，从点滴做起！");
         }
 
         builder.AppendLine();
