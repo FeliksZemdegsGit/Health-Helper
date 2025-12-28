@@ -44,8 +44,8 @@
         <StackPanel Margin="24" Spacing="18">
             <Grid ColumnDefinitions="*,Auto" VerticalAlignment="Center">
                 <StackPanel Grid.Column="0">
-                    <TextBlock Text="智能建议" FontSize="28" FontWeight="SemiBold" Foreground="#2E7D32"/>
-                    <TextBlock Text="{Binding Metadata}" Foreground="#666666"/>
+                    <TextBlock Text="智能建议" FontSize="24" FontWeight="SemiBold" Foreground="#2E7D32"/>
+                    <TextBlock Text="{Binding Metadata}" Foreground="#666666" TextWrapping="Wrap"/>
                 </StackPanel>
                 <Button Classes="back-button"
                        Grid.Column="1"

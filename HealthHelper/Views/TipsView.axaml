@@ -26,11 +26,30 @@
             <StackPanel Spacing="12"
                        IsVisible="{Binding !IsLoading}">
 
-                <!-- 标题 -->
-                <TextBlock Text="💡 健康小贴士"
-                          FontSize="16"
-                          FontWeight="SemiBold"
-                          Foreground="#2E7D32"/>
+                <!-- 标题和收藏按钮 -->
+                <Grid ColumnDefinitions="*,Auto">
+                    <TextBlock Text="💡 健康小贴士"
+                              FontSize="16"
+                              FontWeight="SemiBold"
+                              Foreground="#2E7D32"
+                              VerticalAlignment="Center"/>
+                    <Button Content="{Binding IsFavorited, Converter={StaticResource BoolToFavoriteIconConverter}}"
+                           Background="Transparent"
+                           BorderThickness="0"
+                           Foreground="{Binding IsFavorited, Converter={StaticResource BoolToFavoriteColorConverter}}"
+                           FontSize="16"
+                           Padding="8,4"
+                           Command="{Binding ToggleFavoriteCommand}"
+                           Cursor="Hand"
+                           ToolTip.Tip="{Binding IsFavorited, Converter={StaticResource BoolToFavoriteTooltipConverter}}"
+                           Grid.Column="1">
+                        <Button.Styles>
+                            <Style Selector="Button:pointerover">
+                                <Setter Property="Foreground" Value="#E91E63"/>
+                            </Style>
+                        </Button.Styles>
+                    </Button>
+                </Grid>
 
                 <!-- 小贴士内容 -->
                 <TextBlock Text="{Binding CurrentTip.Title}"
@@ -47,22 +66,38 @@
                           MaxHeight="60"
                           TextTrimming="CharacterEllipsis"/>
 
-                <!-- 查看更多按钮 -->
-                <Button Content="查看更多小贴士 →"
-                       HorizontalAlignment="Right"
-                       Background="Transparent"
-                       BorderThickness="0"
-                       Foreground="#1976D2"
-                       FontSize="12"
-                       Padding="8,4"
-                       Command="{Binding ViewAllTipsCommand}"
-                       Cursor="Hand">
-                    <Button.Styles>
-                        <Style Selector="Button:pointerover">
-                            <Setter Property="Foreground" Value="#0D47A1"/>
-                        </Style>
-                    </Button.Styles>
-                </Button>
+                <!-- 操作按钮 -->
+                <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Spacing="8">
+                    <Button Content="🔄 换一条"
+                           Background="Transparent"
+                           BorderThickness="0"
+                           Foreground="#FF9800"
+                           FontSize="12"
+                           Padding="8,4"
+                           Command="{Binding ChangeTipCommand}"
+                           Cursor="Hand">
+                        <Button.Styles>
+                            <Style Selector="Button:pointerover">
+                                <Setter Property="Foreground" Value="#F57C00"/>
+                            </Style>
+                        </Button.Styles>
+                    </Button>
+
+                    <Button Content="查看更多小贴士 →"
+                           Background="Transparent"
+                           BorderThickness="0"
+                           Foreground="#1976D2"
+                           FontSize="12"
+                           Padding="8,4"
+                           Command="{Binding ViewAllTipsCommand}"
+                           Cursor="Hand">
+                        <Button.Styles>
+                            <Style Selector="Button:pointerover">
+                                <Setter Property="Foreground" Value="#0D47A1"/>
+                            </Style>
+                        </Button.Styles>
+                    </Button>
+                </StackPanel>
 
             </StackPanel>
         </Grid>

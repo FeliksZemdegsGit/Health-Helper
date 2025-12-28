@@ -17,6 +17,7 @@ namespace HealthHelper.Tests.ViewModels
         private readonly Mock<IHealthInsightsService> _healthServiceMock;
         private readonly Mock<INavigationService> _navigationServiceMock;
         private readonly Mock<Func<HistoryDetailViewModel>> _historyDetailFactoryMock;
+        private readonly Mock<Func<InputViewModel>> _inputViewModelFactoryMock;
         private readonly HistoryViewModel _viewModel;
 
         public HistoryViewModelTests()
@@ -24,6 +25,7 @@ namespace HealthHelper.Tests.ViewModels
             _healthServiceMock = new Mock<IHealthInsightsService>();
             _navigationServiceMock = new Mock<INavigationService>();
             _historyDetailFactoryMock = new Mock<Func<HistoryDetailViewModel>>();
+            _inputViewModelFactoryMock = new Mock<Func<InputViewModel>>();
 
             // 设置模拟服务返回测试数据
             var testData = new List<DailySnapshot>
@@ -53,7 +55,8 @@ namespace HealthHelper.Tests.ViewModels
             _viewModel = new HistoryViewModel(
                 _healthServiceMock.Object,
                 _navigationServiceMock.Object,
-                _historyDetailFactoryMock.Object);
+                _historyDetailFactoryMock.Object,
+                _inputViewModelFactoryMock.Object);
         }
 
         [Fact]
@@ -108,7 +111,8 @@ namespace HealthHelper.Tests.ViewModels
             var emptyViewModel = new HistoryViewModel(
                 _healthServiceMock.Object,
                 _navigationServiceMock.Object,
-                _historyDetailFactoryMock.Object);
+                _historyDetailFactoryMock.Object,
+                _inputViewModelFactoryMock.Object);
 
             // 等待数据加载完成
             await Task.Delay(100);

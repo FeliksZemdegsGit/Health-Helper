@@ -19,7 +19,7 @@ public sealed class HealthInsightsService : IHealthInsightsService, IDisposable
     private readonly IRecommendationClient _recommendationClient;
     private readonly string _connectionString;
     private readonly SemaphoreSlim _gate = new(1, 1);
-    private const int HistoryWindow = 7;
+    private const int HistoryWindow = 365; // 保留1年的历史记录
     private bool _disposed;
 
     public HealthInsightsService(
@@ -84,13 +84,28 @@ public sealed class HealthInsightsService : IHealthInsightsService, IDisposable
     {
         ArgumentNullException.ThrowIfNull(snapshot);
 
+        Console.WriteLine("开始生成健康建议...");
+        var totalStartTime = DateTime.Now;
+
         await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
+            Console.WriteLine("保存健康数据...");
+            var persistStart = DateTime.Now;
             await PersistSnapshotAsync(snapshot, cancellationToken).ConfigureAwait(false);
+            Console.WriteLine($"保存数据完成，耗时: {(DateTime.Now - persistStart).TotalSeconds:F1} 秒");
+
+            Console.WriteLine("加载历史数据...");
+            var loadStart = DateTime.Now;
             var recent = await LoadRecentSnapshotsAsync(cancellationToken).ConfigureAwait(false);
+            Console.WriteLine($"加载历史数据完成，耗时: {(DateTime.Now - loadStart).TotalSeconds:F1} 秒，记录数: {recent.Count}");
+            
+            
+            Console.WriteLine("生成AI建议...");
+            var aiStart = DateTime.Now;
             var narrative = await _recommendationClient.CreateNarrativeAsync(snapshot, recent, cancellationToken)
                 .ConfigureAwait(false);
+            Console.WriteLine($"生成AI建议完成，总耗时: {(DateTime.Now - totalStartTime).TotalSeconds:F1} 秒");
 
             return new AdviceBundle(narrative);
         }
@@ -128,8 +143,11 @@ public sealed class HealthInsightsService : IHealthInsightsService, IDisposable
             await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
             while (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
             {
-                results.Add(ReadSnapshot(reader));
+                var snapshot = ReadSnapshot(reader);
+                results.Add(snapshot);
+                Console.WriteLine($"加载历史记录: {snapshot.Date:yyyy-MM-dd}");
             }
+            Console.WriteLine($"共加载 {results.Count} 条历史记录");
 
             return results;
         }
@@ -178,6 +196,43 @@ public sealed class HealthInsightsService : IHealthInsightsService, IDisposable
         }
     }
 
+    public async Task<HealthTip> GetRandomHealthTipFromAllAsync(CancellationToken cancellationToken = default)
+    {
+        await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            await using var connection = new SqliteConnection(_connectionString);
+            await connection.OpenAsync(cancellationToken).ConfigureAwait(false);
+
+            // 从所有小贴士中随机选择一个
+            await using var randomCommand = connection.CreateCommand();
+            randomCommand.CommandText = """
+                SELECT id, title, content, category, created_at
+                FROM health_tips
+                ORDER BY RANDOM()
+                LIMIT 1;
+                """;
+
+            await using var reader = await randomCommand.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
+            if (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
+            {
+                return new HealthTip(
+                    reader.GetInt32(0),
+                    reader.GetString(1),
+                    reader.GetString(2),
+                    reader.GetString(3),
+                    DateTimeOffset.Parse(reader.GetString(4), CultureInfo.InvariantCulture));
+            }
+
+            // 如果没有数据，返回默认小贴士
+            return new HealthTip(1, "保持健康的生活方式", "规律作息、多喝水、适量运动是保持身体健康的基础。", "general", _systemClock.Now);
+        }
+        finally
+        {
+            _gate.Release();
+        }
+    }
+
     public async Task<HealthTip> GetRandomHealthTipAsync(CancellationToken cancellationToken = default)
     {
         await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
@@ -187,24 +242,41 @@ public sealed class HealthInsightsService : IHealthInsightsService, IDisposable
             await connection.OpenAsync(cancellationToken).ConfigureAwait(false);
 
             // 首先尝试获取收藏的小贴士，如果有收藏的，优先显示
-            await using var favoriteCommand = connection.CreateCommand();
-            favoriteCommand.CommandText = """
-                SELECT ht.id, ht.title, ht.content, ht.category, ht.created_at
-                FROM health_tips ht
-                INNER JOIN favorite_tips ft ON ht.id = ft.tip_id
-                ORDER BY RANDOM()
-                LIMIT 1;
-                """;
+            // 先获取所有收藏的tips ID，然后随机选择一个
+            await using var favoriteIdsCommand = connection.CreateCommand();
+            favoriteIdsCommand.CommandText = "SELECT tip_id FROM favorite_tips;";
 
-            await using var favoriteReader = await favoriteCommand.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
-            if (await favoriteReader.ReadAsync(cancellationToken).ConfigureAwait(false))
+            var favoriteTipIds = new List<int>();
+            await using var idsReader = await favoriteIdsCommand.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
+            while (await idsReader.ReadAsync(cancellationToken).ConfigureAwait(false))
             {
-                return new HealthTip(
-                    favoriteReader.GetInt32(0),
-                    favoriteReader.GetString(1),
-                    favoriteReader.GetString(2),
-                    favoriteReader.GetString(3),
-                    DateTimeOffset.Parse(favoriteReader.GetString(4), CultureInfo.InvariantCulture));
+                favoriteTipIds.Add(idsReader.GetInt32(0));
+            }
+
+            // 如果有收藏的tips，随机选择一个
+            if (favoriteTipIds.Count > 0)
+            {
+                var randomIndex = new Random().Next(favoriteTipIds.Count);
+                var selectedTipId = favoriteTipIds[randomIndex];
+
+                await using var favoriteCommand = connection.CreateCommand();
+                favoriteCommand.CommandText = """
+                    SELECT id, title, content, category, created_at
+                    FROM health_tips
+                    WHERE id = $tipId;
+                    """;
+                favoriteCommand.Parameters.AddWithValue("$tipId", selectedTipId);
+
+                await using var favoriteReader = await favoriteCommand.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
+                if (await favoriteReader.ReadAsync(cancellationToken).ConfigureAwait(false))
+                {
+                    return new HealthTip(
+                        favoriteReader.GetInt32(0),
+                        favoriteReader.GetString(1),
+                        favoriteReader.GetString(2),
+                        favoriteReader.GetString(3),
+                        DateTimeOffset.Parse(favoriteReader.GetString(4), CultureInfo.InvariantCulture));
+                }
             }
 
             // 如果没有收藏的小贴士，随机选择一个普通的小贴士
@@ -405,6 +477,19 @@ public sealed class HealthInsightsService : IHealthInsightsService, IDisposable
             );
             """;
         favoritesCommand.ExecuteNonQuery();
+
+        // 创建打卡记录表
+        using var checkInCommand = connection.CreateCommand();
+        checkInCommand.CommandText = """
+            CREATE TABLE IF NOT EXISTS check_in_records (
+                check_in_date TEXT PRIMARY KEY,
+                is_completed INTEGER NOT NULL,
+                sleep_goal_met INTEGER NOT NULL,
+                hydration_goal_met INTEGER NOT NULL,
+                activity_goal_met INTEGER NOT NULL
+            );
+            """;
+        checkInCommand.ExecuteNonQuery();
 
         // 初始化健康小贴士数据
         InitializeHealthTips(connection);
@@ -725,6 +810,172 @@ public sealed class HealthInsightsService : IHealthInsightsService, IDisposable
             insertCommand.Parameters.AddWithValue("$category", category);
             insertCommand.Parameters.AddWithValue("$createdAt", now);
             insertCommand.ExecuteNonQuery();
+        }
+    }
+
+    public async Task SaveCheckInRecordAsync(CheckInRecord checkInRecord, CancellationToken cancellationToken = default)
+    {
+        await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            await using var connection = new SqliteConnection(_connectionString);
+            await connection.OpenAsync(cancellationToken).ConfigureAwait(false);
+
+            await using var command = connection.CreateCommand();
+            command.CommandText = """
+                INSERT INTO check_in_records (
+                    check_in_date,
+                    is_completed,
+                    sleep_goal_met,
+                    hydration_goal_met,
+                    activity_goal_met)
+                VALUES (
+                    $date,
+                    $isCompleted,
+                    $sleepGoalMet,
+                    $hydrationGoalMet,
+                    $activityGoalMet)
+                ON CONFLICT(check_in_date) DO UPDATE SET
+                    is_completed = excluded.is_completed,
+                    sleep_goal_met = excluded.sleep_goal_met,
+                    hydration_goal_met = excluded.hydration_goal_met,
+                    activity_goal_met = excluded.activity_goal_met;
+                """;
+
+            command.Parameters.AddWithValue("$date", checkInRecord.Date.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture));
+            command.Parameters.AddWithValue("$isCompleted", checkInRecord.IsCompleted ? 1 : 0);
+            command.Parameters.AddWithValue("$sleepGoalMet", checkInRecord.SleepGoalMet ? 1 : 0);
+            command.Parameters.AddWithValue("$hydrationGoalMet", checkInRecord.HydrationGoalMet ? 1 : 0);
+            command.Parameters.AddWithValue("$activityGoalMet", checkInRecord.ActivityGoalMet ? 1 : 0);
+
+            await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+        }
+        finally
+        {
+            _gate.Release();
+        }
+    }
+
+    public async Task<CheckInStats> GetCheckInStatsAsync(CancellationToken cancellationToken = default)
+    {
+        await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            await using var connection = new SqliteConnection(_connectionString);
+            await connection.OpenAsync(cancellationToken).ConfigureAwait(false);
+            Console.WriteLine("数据库连接已打开，开始查询打卡统计");
+
+            // 检查表是否存在
+            await using var tableCheckCommand = connection.CreateCommand();
+            tableCheckCommand.CommandText = "SELECT name FROM sqlite_master WHERE type='table' AND name='check_in_records';";
+            var tableExists = await tableCheckCommand.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false) != null;
+
+            if (!tableExists)
+            {
+                Console.WriteLine("check_in_records表不存在，返回默认统计");
+                return new CheckInStats(0, 0);
+            }
+
+            // 获取总打卡天数
+            await using var totalCommand = connection.CreateCommand();
+            totalCommand.CommandText = "SELECT COUNT(1) FROM check_in_records WHERE is_completed = 1;";
+            var totalResult = await totalCommand.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false);
+            var totalCheckInDays = Convert.ToInt32(totalResult ?? 0, CultureInfo.InvariantCulture);
+            Console.WriteLine($"总打卡天数查询结果: {totalCheckInDays}");
+
+            // 计算连续打卡天数 - 从今天开始向前检查
+            var currentStreakDays = 0;
+            var checkDate = DateOnly.FromDateTime(DateTime.Today);
+
+            // 最多检查最近30天的记录，避免过度查询
+            for (var i = 0; i < 30; i++)
+            {
+                await using var dayCommand = connection.CreateCommand();
+                dayCommand.CommandText = "SELECT is_completed FROM check_in_records WHERE check_in_date = $date;";
+                dayCommand.Parameters.AddWithValue("$date", checkDate.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture));
+
+                var result = await dayCommand.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false);
+                if (result != null && Convert.ToInt32(result, CultureInfo.InvariantCulture) == 1)
+                {
+                    currentStreakDays++;
+                    checkDate = checkDate.AddDays(-1);
+                }
+                else
+                {
+                    // 如果这一天没有记录或未完成，停止计数
+                    break;
+                }
+            }
+
+            Console.WriteLine($"连续打卡天数计算完成: {currentStreakDays}");
+
+            return new CheckInStats(totalCheckInDays, currentStreakDays);
+        }
+        catch (Exception ex)
+        {
+            Console.WriteLine($"获取打卡统计时发生错误: {ex.Message}");
+            // 返回默认值以避免阻塞报告生成
+            return new CheckInStats(0, 0);
+        }
+        finally
+        {
+            _gate.Release();
+        }
+    }
+
+    public async Task<CheckInRecord?> GetCheckInRecordAsync(DateOnly date, CancellationToken cancellationToken = default)
+    {
+        await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            await using var connection = new SqliteConnection(_connectionString);
+            await connection.OpenAsync(cancellationToken).ConfigureAwait(false);
+
+            await using var command = connection.CreateCommand();
+            command.CommandText = """
+                SELECT check_in_date, is_completed, sleep_goal_met, hydration_goal_met, activity_goal_met
+                FROM check_in_records
+                WHERE check_in_date = $date;
+                """;
+            command.Parameters.AddWithValue("$date", date.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture));
+
+            await using var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
+            if (await reader.ReadAsync(cancellationToken).ConfigureAwait(false))
+            {
+                return new CheckInRecord(
+                    date,
+                    reader.GetInt32(1) == 1,
+                    reader.GetInt32(2) == 1,
+                    reader.GetInt32(3) == 1,
+                    reader.GetInt32(4) == 1);
+            }
+
+            return null;
+        }
+        finally
+        {
+            _gate.Release();
+        }
+    }
+
+    public async Task<bool> IsDateCheckedInAsync(DateOnly date, CancellationToken cancellationToken = default)
+    {
+        await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            await using var connection = new SqliteConnection(_connectionString);
+            await connection.OpenAsync(cancellationToken).ConfigureAwait(false);
+
+            await using var command = connection.CreateCommand();
+            command.CommandText = "SELECT COUNT(1) FROM check_in_records WHERE check_in_date = $date AND is_completed = 1;";
+            command.Parameters.AddWithValue("$date", date.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture));
+
+            var result = await command.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false);
+            return Convert.ToInt32(result, CultureInfo.InvariantCulture) > 0;
+        }
+        finally
+        {
+            _gate.Release();
         }
     }
 

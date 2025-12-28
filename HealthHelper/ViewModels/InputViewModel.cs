@@ -35,6 +35,7 @@ public partial class InputViewModel : ViewModelBase
     [ObservableProperty] private string _sleepStatusMessage = "尚未记录睡眠";
     [ObservableProperty] private string _hydrationStatusMessage = "尚未记录饮水";
     [ObservableProperty] private string _activityStatusMessage = "尚未记录运动";
+    [ObservableProperty] private string _checkInStatusMessage = "今日尚未打卡";
     [ObservableProperty] private bool _isBusy = false;
     [ObservableProperty] private bool _canGenerateAdvice = true;
 
@@ -44,6 +45,7 @@ public partial class InputViewModel : ViewModelBase
         Func<AdviceViewModel> adviceViewModelFactory,
         Func<HistoryViewModel> historyViewModelFactory,
         Func<WelcomeViewModel> welcomeViewModelFactory)
+        : base(healthInsightsService)
     {
         _healthInsightsService = healthInsightsService;
         _navigationService = navigationService;
@@ -132,10 +134,48 @@ public partial class InputViewModel : ViewModelBase
             var snapshotWithAdvice = snapshot with { Advice = bundle };
             await _healthInsightsService.SaveSnapshotAsync(snapshotWithAdvice);
 
+            // 检查各项数据是否达标并创建打卡记录
+            var sleepGoalMet = _sleepLog.Duration.TotalHours >= 7 && _sleepLog.QualityScore >= 6;
+            var hydrationGoalMet = _hydrationLog.IsGoalMet;
+            var activityGoalMet = _activityLog.WorkoutMinutes >= 30;
+            var isCompleted = sleepGoalMet && hydrationGoalMet && activityGoalMet;
+
+            var checkInRecord = new CheckInRecord(
+                DateOnly.FromDateTime(DateTime.Today),
+                isCompleted,
+                sleepGoalMet,
+                hydrationGoalMet,
+                activityGoalMet);
+
+            await _healthInsightsService.SaveCheckInRecordAsync(checkInRecord);
+
+            // 更新打卡状态显示
+            var checkInStats = await _healthInsightsService.GetCheckInStatsAsync();
+            var newStatusMessage = $"{(isCompleted ? "今日已打卡" : "今日未打卡")}，共打卡 {checkInStats.TotalCheckInDays} 天，已连续打卡 {checkInStats.CurrentStreakDays} 天";
+            CheckInStatusMessage = newStatusMessage;
+            Console.WriteLine($"InputViewModel状态已更新: {newStatusMessage}");
+
+            // 显示打卡结果提示
+            if (isCompleted)
+            {
+                StatusMessage = "🎉 恭喜你完成今天的打卡目标！继续保持良好的生活习惯！";
+            }
+            else
+            {
+                StatusMessage = "💪 今天未完成所有目标，还需努力！继续加油，明天一定会更好！";
+            }
+
             var adviceViewModel = _adviceViewModelFactory();
             adviceViewModel.Load(snapshotWithAdvice, bundle);
 
             _navigationService.Navigate(adviceViewModel);
+
+            // 短暂延迟后再次刷新状态，确保显示最新信息
+            await Task.Delay(100);
+            var latestStats = await _healthInsightsService.GetCheckInStatsAsync();
+            var latestTodayChecked = await _healthInsightsService.IsDateCheckedInAsync(DateOnly.FromDateTime(DateTime.Today));
+            CheckInStatusMessage = $"{(latestTodayChecked ? "今日已打卡" : "今日未打卡")}，共打卡 {latestStats.TotalCheckInDays} 天，已连续打卡 {latestStats.CurrentStreakDays} 天";
+            Console.WriteLine($"InputViewModel状态最终确认: {CheckInStatusMessage}");
         }
         catch (Exception ex)
         {
@@ -212,6 +252,7 @@ public partial class InputViewModel : ViewModelBase
         value = 0;
         return false;
     }
+
 
     partial void OnIsBusyChanged(bool value)
     {

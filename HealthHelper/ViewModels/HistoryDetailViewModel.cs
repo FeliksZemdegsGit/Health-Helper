@@ -36,6 +36,7 @@ public partial class HistoryDetailViewModel : ViewModelBase
         INavigationService navigationService,
         IRecommendationClient recommendationClient,
         IHealthInsightsService healthInsightsService)
+        : base(healthInsightsService)
     {
         _navigationService = navigationService;
         _recommendationClient = recommendationClient;

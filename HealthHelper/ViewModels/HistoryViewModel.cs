@@ -23,6 +23,7 @@ public partial class HistoryViewModel : ViewModelBase
     private readonly IHealthInsightsService _healthInsightsService;
     private readonly INavigationService _navigationService;
     private readonly Func<HistoryDetailViewModel> _historyDetailViewModelFactory;
+    private readonly Func<InputViewModel> _inputViewModelFactory;
 
     private const int PageSize = 10; // 每页加载10条记录
     private int _currentPage = 0;
@@ -52,8 +53,8 @@ public partial class HistoryViewModel : ViewModelBase
             HistoricalData.Clear();
             HistoryItems.Clear();
 
-            // 获取总记录数（这里先获取所有数据，实际项目中应该有专门的计数方法）
-            var allData = await _healthInsightsService.GetHistoricalSnapshotsAsync(int.MaxValue);
+            // 获取总记录数（限制为最近1000条记录）
+            var allData = await _healthInsightsService.GetHistoricalSnapshotsAsync(1000);
             _totalRecords = allData.Count;
 
             // 加载第一页数据
@@ -164,6 +165,13 @@ public partial class HistoryViewModel : ViewModelBase
     }
 
     [RelayCommand]
+    private void GoToInput()
+    {
+        var inputViewModel = _inputViewModelFactory();
+        _navigationService.Navigate(inputViewModel);
+    }
+
+    [RelayCommand]
     private void ViewHistoryItem(HistoryItem item)
     {
         if (item?.Snapshot != null)
@@ -192,12 +200,14 @@ public partial class HistoryViewModel : ViewModelBase
     public HistoryViewModel(
         IHealthInsightsService healthInsightsService,
         INavigationService navigationService,
-        Func<HistoryDetailViewModel> historyDetailViewModelFactory)
-        : base()
+        Func<HistoryDetailViewModel> historyDetailViewModelFactory,
+        Func<InputViewModel> inputViewModelFactory)
+        : base(healthInsightsService)
     {
         _healthInsightsService = healthInsightsService;
         _navigationService = navigationService;
         _historyDetailViewModelFactory = historyDetailViewModelFactory;
+        _inputViewModelFactory = inputViewModelFactory;
 
         // 异步加载历史数据（使用Task.Run避免阻塞构造函数）
         Task.Run(() => LoadDataAsync());

@@ -31,6 +31,7 @@ public partial class HealthTipsViewModel : ViewModelBase
     public HealthTipsViewModel(
         IHealthInsightsService healthInsightsService,
         INavigationService navigationService)
+        : base(healthInsightsService)
     {
         _healthInsightsService = healthInsightsService;
         _navigationService = navigationService;
@@ -113,8 +114,8 @@ public partial class HealthTipsViewModel : ViewModelBase
         CurrentFilter = filter;
         ShowAllTips = filter == "全部";
         ApplyFilter();
-
-        // 通知按钮样式更新
+        
+        
         OnPropertyChanged(nameof(AllButtonBackground));
         OnPropertyChanged(nameof(AllButtonForeground));
         OnPropertyChanged(nameof(FavoriteButtonBackground));

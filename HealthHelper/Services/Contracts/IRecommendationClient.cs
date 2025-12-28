@@ -11,5 +11,11 @@ public interface IRecommendationClient
         DailySnapshot today,
         IReadOnlyList<DailySnapshot> historicalSnapshots,
         CancellationToken cancellationToken = default);
+
+    Task<string> CreateNarrativeAsync(
+        DailySnapshot today,
+        IReadOnlyList<DailySnapshot> historicalSnapshots,
+        CheckInStats checkInStats,
+        CancellationToken cancellationToken = default);
 }
 

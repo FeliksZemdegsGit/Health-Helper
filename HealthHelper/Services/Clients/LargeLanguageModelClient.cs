@@ -25,11 +25,11 @@ public sealed class LargeLanguageModelClient : IRecommendationClient, IDisposabl
     {
         _httpClient = new HttpClient
         {
-            Timeout = TimeSpan.FromSeconds(30) // 增加超时时间，因为AI调用可能需要更长时间
+            Timeout = TimeSpan.FromMinutes(5) // 增加超时时间到5分钟
         };
 
-        // 在构造函数中测试API连接
-        TestAPIConnection();
+        // 注释掉构造函数中的API测试，避免启动延迟
+        // TestAPIConnection();
     }
 
     private async void TestAPIConnection()
@@ -65,7 +65,7 @@ public sealed class LargeLanguageModelClient : IRecommendationClient, IDisposabl
         try
         {
             var endpoint = $"{baseUrl}/chat/completions";
-            _httpClient.DefaultRequestHeaders.Clear(); // 清除之前的headers
+            _httpClient.DefaultRequestHeaders.Clear(); 
             _httpClient.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", apiKey);
             _httpClient.DefaultRequestHeaders.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
 
@@ -102,58 +102,83 @@ public sealed class LargeLanguageModelClient : IRecommendationClient, IDisposabl
         IReadOnlyList<DailySnapshot> historicalSnapshots,
         CancellationToken cancellationToken = default)
     {
+        // 调用不包含打卡统计的重载，使用默认的CheckInStats
+        var defaultStats = new CheckInStats(0, 0);
+        return await CreateNarrativeAsync(today, historicalSnapshots, defaultStats, cancellationToken);
+    }
+
+    public async Task<string> CreateNarrativeAsync(
+        DailySnapshot today,
+        IReadOnlyList<DailySnapshot> historicalSnapshots,
+        CheckInStats checkInStats,
+        CancellationToken cancellationToken = default)
+    {
         // 首先尝试调用AI API
-        var aiResponse = await TryCallAIAsync(today, historicalSnapshots, cancellationToken);
+        var aiResponse = await TryCallAIAsync(today, historicalSnapshots, checkInStats, cancellationToken);
         if (!string.IsNullOrWhiteSpace(aiResponse))
         {
             return aiResponse;
         }
 
-        // 如果AI调用失败，抛出异常而不是使用本地分析
-        throw new Exception("AI服务暂时不可用，无法生成健康建议。请检查网络连接或稍后重试。");
+        // 如果AI调用失败，使用本地回退方案
+        Console.WriteLine("AI服务调用失败，使用本地回退方案生成建议");
+        return GenerateFallbackAdvice(today, historicalSnapshots, checkInStats);
     }
 
-    private async Task<string> TryCallAIAsync(DailySnapshot today, IReadOnlyList<DailySnapshot> historicalSnapshots, CancellationToken cancellationToken)
+    private async Task<string> TryCallAIAsync(DailySnapshot today, IReadOnlyList<DailySnapshot> historicalSnapshots, CheckInStats checkInStats, CancellationToken cancellationToken)
     {
         try
         {
+            Console.WriteLine("尝试调用AI API...");
+
             // 首先尝试从环境变量获取
             var deepseekApiKey = Environment.GetEnvironmentVariable("DEEPSEEK_API_KEY");
             var deepseekBaseUrl = Environment.GetEnvironmentVariable("DEEPSEEK_BASE_URL");
+
+            Console.WriteLine($"环境变量 - API Key: {(string.IsNullOrWhiteSpace(deepseekApiKey) ? "未设置" : "已设置")}, Base URL: {(string.IsNullOrWhiteSpace(deepseekBaseUrl) ? "未设置" : "已设置")}");
 
             // 如果环境变量未设置，使用硬编码的默认值
             if (string.IsNullOrWhiteSpace(deepseekApiKey))
             {
                 deepseekApiKey = "sk-edb4ae50b8044f099e56ce138d88579c";
+                Console.WriteLine("使用默认API Key");
             }
 
             if (string.IsNullOrWhiteSpace(deepseekBaseUrl))
             {
                 deepseekBaseUrl = "https://api.deepseek.com";
+                Console.WriteLine("使用默认Base URL");
             }
 
             if (!string.IsNullOrWhiteSpace(deepseekApiKey) && !string.IsNullOrWhiteSpace(deepseekBaseUrl))
             {
-                return await CallDeepSeekAsync(today, historicalSnapshots, deepseekApiKey, deepseekBaseUrl, cancellationToken);
+                Console.WriteLine("开始调用DeepSeek API...");
+                return await CallDeepSeekAsync(today, historicalSnapshots, checkInStats, deepseekApiKey, deepseekBaseUrl, cancellationToken);
             }
 
+            Console.WriteLine("API配置不完整，无法调用AI");
             return null;
         }
         catch (Exception ex)
         {
+            Console.WriteLine($"AI API调用失败: {ex.Message}");
             return null;
         }
     }
 
-    private async Task<string> CallDeepSeekAsync(DailySnapshot today, IReadOnlyList<DailySnapshot> historicalSnapshots, string apiKey, string baseUrl, CancellationToken cancellationToken)
+    private async Task<string> CallDeepSeekAsync(DailySnapshot today, IReadOnlyList<DailySnapshot> historicalSnapshots, CheckInStats checkInStats, string apiKey, string baseUrl, CancellationToken cancellationToken)
     {
+        Console.WriteLine("正在调用AI服务生成健康建议...");
+        var startTime = DateTime.Now;
+
         var endpoint = $"{baseUrl}/chat/completions";
 
         _httpClient.DefaultRequestHeaders.Clear();
         _httpClient.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", apiKey);
         _httpClient.DefaultRequestHeaders.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
 
-        var prompt = BuildHealthPrompt(today, historicalSnapshots);
+        var prompt = BuildHealthPrompt(today, historicalSnapshots, checkInStats);
+        Console.WriteLine($"提示长度: {prompt.Length} 字符");
 
         var requestBody = new
         {
@@ -169,7 +194,10 @@ public sealed class LargeLanguageModelClient : IRecommendationClient, IDisposabl
 
         var requestJson = JsonSerializer.Serialize(requestBody);
         var content = new StringContent(requestJson, Encoding.UTF8, "application/json");
+
+        Console.WriteLine("发送AI请求...");
         var response = await _httpClient.PostAsync(endpoint, content, cancellationToken);
+        Console.WriteLine($"AI请求完成，耗时: {(DateTime.Now - startTime).TotalSeconds:F1} 秒");
 
         if (!response.IsSuccessStatusCode)
         {
@@ -189,10 +217,10 @@ public sealed class LargeLanguageModelClient : IRecommendationClient, IDisposabl
     }
 
 
-    private string BuildHealthPrompt(DailySnapshot today, IReadOnlyList<DailySnapshot> historicalSnapshots)
+    private string BuildHealthPrompt(DailySnapshot today, IReadOnlyList<DailySnapshot> historicalSnapshots, CheckInStats checkInStats)
     {
         var builder = new StringBuilder();
-        builder.AppendLine("请根据用户最近7天的健康数据，分析用户的健康状况并提供个性化建议。");
+        builder.AppendLine("请根据用户最近7天的健康数据和打卡记录，分析用户的健康状况并提供个性化建议。");
         builder.AppendLine();
         builder.AppendLine("今日数据：");
         builder.AppendLine(BuildTodayDetail(today));
@@ -205,13 +233,17 @@ public sealed class LargeLanguageModelClient : IRecommendationClient, IDisposabl
         }
 
         builder.AppendLine();
+        builder.AppendLine($"打卡统计：共打卡 {checkInStats.TotalCheckInDays} 天，当前连续打卡 {checkInStats.CurrentStreakDays} 天");
+        builder.AppendLine();
         builder.AppendLine("请从以下几个方面进行分析：");
-        builder.AppendLine("1. 整体健康状况评估");
+        builder.AppendLine("1. 整体健康状况评估（请结合打卡坚持度进行评价）");
         builder.AppendLine("2. 睡眠质量分析和建议");
         builder.AppendLine("3. 饮水习惯分析和建议");
         builder.AppendLine("4. 运动和久坐情况分析和建议");
-        builder.AppendLine("5. 综合健康建议和生活方式指导");
+        builder.AppendLine("5. 健康坚持度分析（基于打卡数据给出保持好习惯的建议）");
+        builder.AppendLine("6. 综合健康建议和生活方式指导");
         builder.AppendLine();
+        builder.AppendLine("请特别关注用户的打卡坚持度，如果连续打卡天数较少，请鼓励用户建立良好习惯；如果坚持度很高，请给予积极的肯定和保持的建议。");
         builder.AppendLine("请用通俗易懂的语言，提供具体可操作的建议。");
 
         return builder.ToString();
@@ -388,6 +420,69 @@ public sealed class LargeLanguageModelClient : IRecommendationClient, IDisposabl
         }
 
         return string.Join(" | ", parts);
+    }
+
+    private string GenerateFallbackAdvice(DailySnapshot today, IReadOnlyList<DailySnapshot> historicalSnapshots, CheckInStats checkInStats)
+    {
+        var builder = new StringBuilder();
+        builder.AppendLine("📊 **健康状况分析报告**");
+        builder.AppendLine();
+
+        // 分析今日数据
+        builder.AppendLine("### 📅 今日健康数据");
+        if (today.Sleep != null)
+        {
+            var duration = today.Sleep.Duration.TotalHours;
+            var quality = today.Sleep.QualityScore;
+            builder.AppendLine($"睡眠：{duration:F1}小时，质量评分：{quality}/10");
+        }
+
+        if (today.Hydration != null)
+        {
+            var consumed = today.Hydration.ConsumedMl;
+            var target = today.Hydration.TargetMl;
+            var goalMet = today.Hydration.IsGoalMet;
+            builder.AppendLine($"饮水：{consumed:F0}ml/{target:F0}ml ({(goalMet ? "✅ 已达标" : "❌ 未达标")})");
+        }
+
+        if (today.Activity != null)
+        {
+            var workout = today.Activity.WorkoutMinutes;
+            var sedentary = today.Activity.SedentaryMinutes;
+            builder.AppendLine($"运动：{workout}分钟，久坐：{sedentary}分钟");
+        }
+
+        builder.AppendLine();
+
+        // 打卡统计
+        builder.AppendLine("### 🎯 健康坚持度");
+        builder.AppendLine($"总打卡天数：{checkInStats.TotalCheckInDays}天");
+        builder.AppendLine($"连续打卡：{checkInStats.CurrentStreakDays}天");
+
+        if (checkInStats.TotalCheckInDays > 0)
+        {
+            builder.AppendLine("🎉 太棒了！您已经在健康管理之路上坚持不懈。请继续保持良好的生活习惯！");
+        }
+        else
+        {
+            builder.AppendLine("💡 建议您开始每日健康打卡，建立良好的生活规律。健康生活，从点滴做起！");
+        }
+
+        builder.AppendLine();
+
+        // 通用建议
+        builder.AppendLine("### 💡 健康建议");
+        builder.AppendLine("1. **规律作息**：每天保持7-8小时的睡眠时间，有助于身体恢复和精神状态。");
+        builder.AppendLine("2. **适量饮水**：每天饮用2000ml以上的水，保持身体水分平衡。");
+        builder.AppendLine("3. **适量运动**：每周进行150分钟中等强度的有氧运动，保持身体健康。");
+        builder.AppendLine("4. **均衡饮食**：摄入充足的蔬菜水果、优质蛋白质和全谷物。");
+        builder.AppendLine("5. **心态调节**：保持积极乐观的心态，适时进行放松和娱乐活动。");
+
+        builder.AppendLine();
+        builder.AppendLine("---");
+        builder.AppendLine("*此建议由系统自动生成，如需更详细的个性化建议，请检查网络连接后重试AI分析功能。*");
+
+        return builder.ToString();
     }
 
     public void Dispose()

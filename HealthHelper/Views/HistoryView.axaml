@@ -101,7 +101,7 @@
                                    IsVisible="{Binding !HasHistoryData}"/>
                         <StackPanel Orientation="Horizontal" Spacing="12" HorizontalAlignment="Center">
                             <Button Classes="refresh-button" Content="🔄 刷新列表" Command="{Binding LoadDataCommand}"/>
-                            <Button Classes="add-data-button" Content="➕ 录入新数据" Command="{Binding GoBackCommand}"/>
+                            <Button Classes="add-data-button" Content="➕ 录入新数据" Command="{Binding GoToInputCommand}"/>
                         </StackPanel>
                     </StackPanel>
                 </StackPanel>

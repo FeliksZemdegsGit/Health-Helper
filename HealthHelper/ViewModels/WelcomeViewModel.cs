@@ -23,6 +23,7 @@ public partial class WelcomeViewModel : ViewModelBase
         Func<HealthTipsViewModel> healthTipsViewModelFactory,
         Func<TrendsViewModel> trendsViewModelFactory,
         IHealthInsightsService healthInsightsService)
+        : base(healthInsightsService)
     {
         _navigationService = navigationService;
         _inputViewModelFactory = inputViewModelFactory;

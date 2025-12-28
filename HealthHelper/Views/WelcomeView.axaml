@@ -43,10 +43,11 @@
         </Style>
     </UserControl.Styles>
 
-    <Grid Background="Transparent">
+    <ScrollViewer Background="Transparent">
         <StackPanel HorizontalAlignment="Center"
                     VerticalAlignment="Center"
-                    Spacing="30">
+                    Spacing="30"
+                    Margin="20">
 
             <!-- 应用标题 -->
             <TextBlock Text="健康助手"
@@ -113,6 +114,6 @@
                       MaxWidth="400"/>
 
         </StackPanel>
-    </Grid>
+    </ScrollViewer>
 
 </UserControl>
